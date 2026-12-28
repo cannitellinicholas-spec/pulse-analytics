@@ -6,6 +6,8 @@ export async function POST(req: Request) {
   try {
     const user = await getAuthUser(req);
     if (!user) throw unauthorized();
-    return NextResponse.json({ user: publicUser(user) });
+    const res = NextResponse.json({ user: publicUser(user) });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) { return errorResponse(error); }
 }

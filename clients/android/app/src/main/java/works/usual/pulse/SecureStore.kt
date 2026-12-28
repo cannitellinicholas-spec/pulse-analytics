@@ -2,11 +2,10 @@ package works.usual.pulse
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
-import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,63 +17,56 @@ class SecureStore(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getToken(): String? {
-        try {
+        return try {
             val ciphertext = prefs.getString(KEY_TOKEN_CIPHER, null)
             val iv = prefs.getString(KEY_TOKEN_IV, null)
             if (ciphertext.isNullOrBlank() || iv.isNullOrBlank()) return null
-            val key = getOrCreateKey()
-            return decrypt(ciphertext, iv, key)
-        } catch (e: Exception) {
+            decrypt(ciphertext, iv, getOrCreateKey())
+        } catch (_: Exception) {
             clearStoredToken()
-            return null
+            null
         }
     }
 
-    fun setToken(token: String?) {
+    fun setToken(token: String?): Boolean {
         if (token.isNullOrBlank()) {
             clearStoredToken()
-            return
+            return true
         }
-        try {
-            val key = getOrCreateKey()
-            val (ciphertext, iv) = encrypt(token, key)
+        return try {
+            val (ciphertext, iv) = encrypt(token, getOrCreateKey())
             prefs.edit()
                 .putString(KEY_TOKEN_CIPHER, ciphertext)
                 .putString(KEY_TOKEN_IV, iv)
-                .apply()
-        } catch (e: Exception) {
+                .commit()
+        } catch (_: Exception) {
             clearStoredToken()
+            false
         }
     }
 
     fun getServerUrl(): String? = prefs.getString(KEY_SERVER_URL, null)
 
     fun setServerUrl(value: String?) {
-        if (value.isNullOrBlank()) {
-            prefs.edit().remove(KEY_SERVER_URL).apply()
-        } else {
-            prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
-        }
+        prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_SERVER_URL) else putString(KEY_SERVER_URL, value.trim())
+        }.commit()
     }
 
     fun getUsername(): String? = prefs.getString(KEY_USERNAME, null)
 
     fun setUsername(value: String?) {
-        if (value.isNullOrBlank()) {
-            prefs.edit().remove(KEY_USERNAME).apply()
-        } else {
-            prefs.edit().putString(KEY_USERNAME, value.trim()).apply()
-        }
+        prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_USERNAME) else putString(KEY_USERNAME, value.trim())
+        }.commit()
     }
 
     fun getSelectedWebsiteId(): String? = prefs.getString(KEY_SELECTED_WEBSITE_ID, null)
 
     fun setSelectedWebsiteId(value: String?) {
-        if (value.isNullOrBlank()) {
-            prefs.edit().remove(KEY_SELECTED_WEBSITE_ID).apply()
-        } else {
-            prefs.edit().putString(KEY_SELECTED_WEBSITE_ID, value.trim()).apply()
-        }
+        prefs.edit().apply {
+            if (value.isNullOrBlank()) remove(KEY_SELECTED_WEBSITE_ID) else putString(KEY_SELECTED_WEBSITE_ID, value.trim())
+        }.commit()
     }
 
     fun clearAuth() {
@@ -82,26 +74,24 @@ class SecureStore(context: Context) {
             .remove(KEY_TOKEN_CIPHER)
             .remove(KEY_TOKEN_IV)
             .remove(KEY_USERNAME)
-            .apply()
+            .remove(KEY_SELECTED_WEBSITE_ID)
+            .commit()
     }
 
     private fun clearStoredToken() {
         prefs.edit()
             .remove(KEY_TOKEN_CIPHER)
             .remove(KEY_TOKEN_IV)
-            .apply()
+            .commit()
     }
 
     private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore")
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
         keyStore.load(null)
         val existing = keyStore.getKey(KEY_ALIAS, null)
         if (existing is SecretKey) return existing
-        val keyGenerator = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES,
-            "AndroidKeyStore"
-        )
-        val spec = KeyGenParameterSpec.Builder(
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val builder = KeyGenParameterSpec.Builder(
             KEY_ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
@@ -109,19 +99,25 @@ class SecureStore(context: Context) {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setRandomizedEncryptionRequired(true)
-            .build()
-        keyGenerator.init(spec)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            builder.setUnlockedDeviceRequired(true)
+        }
+        keyGenerator.init(builder.build())
         return keyGenerator.generateKey()
     }
 
     private fun encrypt(plaintext: String, key: SecretKey): Pair<String, String> {
-        val iv = ByteArray(IV_SIZE_BYTES).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_SIZE_BITS, iv))
+        // Keystore must generate the GCM IV when randomized encryption is required.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv ?: throw IllegalStateException("Keystore did not provide an IV")
+        if (iv.size != IV_SIZE_BYTES) {
+            throw IllegalStateException("Unexpected GCM IV length")
+        }
         val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         return Pair(
-            Base64.getEncoder().encodeToString(encrypted),
-            Base64.getEncoder().encodeToString(iv)
+            android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP),
+            android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP)
         )
     }
 
@@ -130,15 +126,14 @@ class SecureStore(context: Context) {
         cipher.init(
             Cipher.DECRYPT_MODE,
             key,
-            GCMParameterSpec(TAG_SIZE_BITS, Base64.getDecoder().decode(ivBase64))
+            GCMParameterSpec(TAG_SIZE_BITS, android.util.Base64.decode(ivBase64, android.util.Base64.NO_WRAP))
         )
-        return String(
-            cipher.doFinal(Base64.getDecoder().decode(ciphertextBase64)),
-            Charsets.UTF_8
-        )
+        val plaintext = cipher.doFinal(android.util.Base64.decode(ciphertextBase64, android.util.Base64.NO_WRAP))
+        return String(plaintext, Charsets.UTF_8)
     }
 
     companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "pulse_prefs"
         private const val KEY_ALIAS = "pulse_analytics_master_key"
         private const val KEY_TOKEN_CIPHER = "encrypted_token"

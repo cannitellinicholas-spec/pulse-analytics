@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { jwtVerify } from "jose";
 import { prisma } from "@/server/db";
-import { createToken, publicUser, SESSION_COOKIE } from "@/server/auth";
+import { createToken, publicUser, SESSION_COOKIE, sessionCookieOptions } from "@/server/auth";
 import { twoFactorStatus } from "@/server/twofactor";
 import { ApiError, badRequest, errorResponse, readJson } from "@/server/errors";
 
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       token,
       user: { ...publicUser(user), twoFactorSetupRequired: status.required },
     });
-    res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 86400 });
+    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, 86400));
     return res;
   } catch (error) { return errorResponse(error); }
 }

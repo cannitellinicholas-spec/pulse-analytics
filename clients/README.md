@@ -10,7 +10,7 @@ Works with **any** self-hosted Pulse Analytics server (public HTTPS domain, LAN,
 - **Universal 2 binary** (`arm64` + `x86_64`, macOS 14+) with zero external SwiftPM dependencies.
 - **Menu bar live counter** showing active visitors at a glance, with quick summary popover.
 - **Native dashboard**: Overview KPI cards with period-over-period deltas (`24h`, `7d`, `30d`, `90d`), native **Swift Charts** traffic graphs, Top Pages / Referrers / Countries / Devices / Browsers breakdowns, auto-refreshing **Realtime** view, **Events** stream, and an embedded **Web Dashboard** tab for full Pulse parity.
-- **Security**: Bearer session token & server URL stored in macOS Keychain.
+- **Security**: Bearer session token & server URL stored in the macOS Keychain (`WhenUnlockedThisDeviceOnly`, not synced). Public servers require HTTPS; HTTP is allowed only for localhost and private LAN addresses. The embedded web dashboard uses a non-persistent cookie store locked to the signed-in origin.
 
 **Build from source:**
 ```bash
@@ -22,7 +22,7 @@ cd macos
 ### 2. Android / Pixel (`android/`) — Kotlin + Jetpack Compose + Material 3 (Gradle)
 - **Material You Dynamic Color** on Android 12+ / Pixel devices, edge-to-edge layout.
 - **Native dashboard**: Website switcher, period chips (`24h`, `7d`, `30d`, `90d`), KPI cards, custom Compose Canvas traffic chart, breakdown bars, auto-polling **Realtime** view, **Events** feed, and embedded **Web** tab.
-- **Security**: Auth token encrypted at rest via Android Keystore (`AES/GCM/NoPadding`).
+- **Security**: Auth token encrypted at rest via Android Keystore (`AES/GCM/NoPadding`) and excluded from backups. Public servers require HTTPS; HTTP is allowed only for localhost and private LAN addresses.
 
 **Build from source:**
 ```bash

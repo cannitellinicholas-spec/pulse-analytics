@@ -20,7 +20,9 @@ data class PulseUser(
 
 data class LoginResponse(
     val token: String = "",
-    val user: PulseUser = PulseUser()
+    val user: PulseUser = PulseUser(),
+    val requiresTwoFactor: Boolean = false,
+    val twoFactorSetupRequired: Boolean = false,
 )
 
 data class Website(

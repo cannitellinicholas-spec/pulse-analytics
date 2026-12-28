@@ -31,7 +31,8 @@ final class PulseViewModel: ObservableObject {
     init() { restoreSession() }
 
     var selectedWebsite: Website? { websites.first { $0.id == selectedWebsiteId } }
-    var effectiveBaseURL: URL? { try? PulseAPI.normalizedBaseURL(from: serverURL) }
+    var effectiveBaseURL: URL? { try? PulseAPI.allowedBaseURL(from: serverURL) }
+    var transportWarning: String? { ServerURLPolicy.warning(for: serverURL) }
     var bounceRate: Double {
         guard let stats, stats.visits.value > 0 else { return 0 }
         return min(100, (stats.bounces.value / stats.visits.value) * 100)
@@ -45,10 +46,21 @@ final class PulseViewModel: ObservableObject {
         if let v = KeychainStore.serverURL() { serverURL = v }
         if let v = KeychainStore.username() { username = v }
         if let v = KeychainStore.selectedWebsiteID() { selectedWebsiteId = v }
-        if let t = KeychainStore.token(), !t.isEmpty, effectiveBaseURL != nil {
-            token = t; isAuthenticated = true; errorMessage = nil; startPolling(); Task { await refreshAll() }
+        if let t = KeychainStore.token(), !t.isEmpty, let base = effectiveBaseURL {
+            token = t; isAuthenticated = true; errorMessage = nil
+            Task {
+                do {
+                    try await PulseAPI(baseURL: base, token: t).verify()
+                    startPolling(); await refreshAll()
+                } catch PulseAPIError.unauthorized {
+                    signOut(); errorMessage = "Your session expired. Please sign in again."
+                } catch {
+                    startPolling(); await refreshAll()
+                }
+            }
         } else {
             token = nil; isAuthenticated = false
+            if KeychainStore.token() != nil { KeychainStore.deleteToken() }
         }
     }
 
@@ -59,25 +71,36 @@ final class PulseViewModel: ObservableObject {
         serverURL = url; username = user; isLoading = true; errorMessage = nil
         defer { isLoading = false }
         do {
-            let response = try await PulseAPI(baseURL: url).login(baseURL: url, username: user, password: password)
-            token = response.token; currentUser = response.user; isAuthenticated = true
-            KeychainStore.setServerURL(effectiveBaseURL?.absoluteString ?? url)
-            KeychainStore.setUsername(user); KeychainStore.setToken(response.token)
+            let allowed = try PulseAPI.allowedBaseURL(from: url)
+            let response = try await PulseAPI(baseURL: allowed).login(baseURL: allowed.absoluteString, username: user, password: password)
+            guard let newToken = response.token, !newToken.isEmpty else {
+                throw PulseAPIError.decodingError("The server did not return a session token.")
+            }
+            guard KeychainStore.setToken(newToken) else {
+                password = ""
+                throw PulseAPIError.networkError("Could not store the session securely in the Keychain.")
+            }
+            token = newToken; currentUser = response.user; isAuthenticated = true
+            KeychainStore.setServerURL(allowed.absoluteString)
+            KeychainStore.setUsername(user)
             password = ""; startPolling(); await refreshAll()
         } catch PulseAPIError.unauthorized {
-            token = nil; isAuthenticated = false; errorMessage = "Invalid username or password."
+            token = nil; isAuthenticated = false; password = ""; errorMessage = "Invalid username or password."
         } catch {
+            password = ""
             errorMessage = error.localizedDescription
         }
     }
 
     func signOut() {
+        let api = makeAPI()
         stopPolling()
         token = nil; currentUser = nil; isAuthenticated = false; password = ""; errorMessage = nil
         websites = []; selectedWebsiteId = nil; activeVisitors = 0; stats = nil; series = []
         topPages = []; topReferrers = []; topCountries = []; topDevices = []; topBrowsers = []
         recentEvents = []; realtime = nil; lastUpdated = nil
-        KeychainStore.deleteToken(); KeychainStore.deleteSelectedWebsiteID()
+        KeychainStore.clearAuth()
+        if let api { Task { await api.logout() } }
     }
 
     func refreshAll() async {

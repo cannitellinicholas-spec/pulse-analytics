@@ -17,6 +17,7 @@ mkdir -p "$BUILD" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 SOURCES=(
   "$ROOT/Sources/Models.swift"
   "$ROOT/Sources/KeychainStore.swift"
+  "$ROOT/Sources/ServerURLPolicy.swift"
   "$ROOT/Sources/PulseAPI.swift"
   "$ROOT/Sources/PulseViewModel.swift"
   "$ROOT/Sources/LoginView.swift"

@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/server/db";
-import { createToken, hashPassword, publicUser, requireUser, SESSION_COOKIE, verifyPassword } from "@/server/auth";
+import { createToken, hashPassword, publicUser, requireUser, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, sessionCookieOptions, verifyPassword } from "@/server/auth";
 import { ApiError, errorResponse, readJson } from "@/server/errors";
 export async function POST(req: Request) {
   try {
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     });
     const token = await createToken(updated);
     const res = NextResponse.json({ token, user: publicUser(updated) });
-    res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 30 * 86400 });
+    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, SESSION_MAX_AGE_SECONDS));
     return res;
   } catch (error) {
     if (error instanceof z.ZodError) return errorResponse(new ApiError(400, "bad-request", "New password must be at least 8 characters"));

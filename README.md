@@ -274,7 +274,7 @@ and does nothing once accounts exist. You can also run it later with
 
 Then sign in as `demo` or `admin` with the printed password. Every
 seeded account asks for a new password on first sign-in. A prebuilt image is also published at
-`ghcr.io/abhisheklang/pulse-analytics:latest`.
+`ghcr.io/cannitellinicholas-spec/pulse-analytics:latest`.
 
 ## npm packages
 
