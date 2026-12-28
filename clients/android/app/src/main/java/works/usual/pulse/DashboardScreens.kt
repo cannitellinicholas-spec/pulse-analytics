@@ -1,5 +1,6 @@
 package works.usual.pulse
 import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.*
@@ -39,6 +40,9 @@ fun LoginScreen(state: PulseAppState) {
                 Column(Modifier.padding(20.dp), Arrangement.spacedBy(16.dp)) {
                     Text("Sign In", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     OutlinedTextField(state.serverUrl, { state.serverUrl = it }, Modifier.fillMaxWidth(), label = { Text("Server URL") }, placeholder = { Text("https://analytics.example.com") }, leadingIcon = { Icon(Icons.Filled.Info, "Server") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next), singleLine = true)
+                    ServerUrlPolicy.warningFor(state.serverUrl)?.let { warning ->
+                        Text(warning, style = MaterialTheme.typography.bodySmall, color = cs.tertiary)
+                    }
                     OutlinedTextField(state.username, { state.username = it }, Modifier.fillMaxWidth(), label = { Text("Username") }, leadingIcon = { Icon(Icons.Filled.Person, "Username") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next), singleLine = true)
                     OutlinedTextField(state.password, { state.password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, leadingIcon = { Icon(Icons.Filled.Lock, "Password") },
                         trailingIcon = { TextButton({ visible = !visible }) { Text(if (visible) "Hide" else "Show") } },
@@ -206,8 +210,29 @@ fun WebTab(state: PulseAppState) {
             }
         } else {
             AndroidView(
-                factory = { context -> WebView(context).apply { webView = this; settings.javaScriptEnabled = true; settings.domStorageEnabled = true; webViewClient = WebViewClient(); loadUrl(url) } },
-                update = { view -> webView = view; if (view.url != url) view.loadUrl(url) },
+                factory = { context ->
+                    WebView(context).apply {
+                        webView = this
+                        PulseWebSession.configure(this)
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val target = request.url?.toString().orEmpty()
+                                return !ServerUrlPolicy.isAllowedNavigation(state.serverUrl, target)
+                            }
+                        }
+                        loadUrl(url)
+                    }
+                },
+                update = { view ->
+                    webView = view
+                    if (view.url != url && ServerUrlPolicy.isAllowedNavigation(state.serverUrl, url)) view.loadUrl(url)
+                },
+                onRelease = { view ->
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                    view.destroy()
+                    webView = null
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         }

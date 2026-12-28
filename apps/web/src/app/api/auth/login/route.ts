@@ -3,8 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/server/db";
 import {
   checkLoginRate, clearLoginRate, createPartialToken, createToken,
-  loginPairLimit, publicUser, SESSION_COOKIE, verifyPassword,
-  verifyPasswordTiming,
+  loginPairLimit, publicUser, SESSION_COOKIE, sessionCookieOptions,
+  SESSION_MAX_AGE_SECONDS, verifyPassword, verifyPasswordTiming,
 } from "@/server/auth";
 import { twoFactorRequirement, twoFactorStatus } from "@/server/twofactor";
 import { ApiError, errorResponse, readJson } from "@/server/errors";
@@ -51,14 +51,16 @@ export async function POST(req: Request) {
         twoFactorSetupRequired: true,
         requiredBy: requirement.sources,
       });
-      res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 86400 });
+      res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, 86400));
+      res.headers.set("Cache-Control", "no-store");
       return res;
     }
     const token = await createToken(user);
     const res = NextResponse.json({
       token, user: { ...publicUser(user), twoFactorSetupRequired: false },
     });
-    res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 30 * 86400 });
+    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, SESSION_MAX_AGE_SECONDS));
+    res.headers.set("Cache-Control", "no-store");
     return res;
   } catch (error) {
     if (error instanceof z.ZodError) return errorResponse(new ApiError(400, "bad-request", "Username and password are required"));

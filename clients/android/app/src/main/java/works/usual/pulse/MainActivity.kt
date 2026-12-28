@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
                 val apiClient = remember { PulseApiClient() }
                 val state = remember(secureStore, apiClient, scope) { PulseAppState(secureStore, apiClient, scope) }
                 LaunchedEffect(Unit) { state.restore() }
+                LaunchedEffect(state.isAuthenticated) {
+                    if (!state.isAuthenticated) PulseWebSession.clear(context)
+                }
                 val lifecycle = (context as? ComponentActivity)?.lifecycle
                 DisposableEffect(lifecycle) {
                     val observer = object : LifecycleEventObserver {

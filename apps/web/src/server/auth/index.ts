@@ -15,6 +15,34 @@ export type { ApiKeyScope };
 
 const secret = () => new TextEncoder().encode(appSecret());
 export const SESSION_COOKIE = "pulse_token";
+export const SESSION_MAX_AGE_SECONDS = 30 * 86400;
+
+// Session cookies are httpOnly. The Secure flag follows the request scheme so
+// HTTPS deployments never send the cookie in cleartext, while HTTP LAN
+// self-hosting can still complete a browser login. Forwarded proto is trusted
+// only when TRUSTED_PROXIES is enabled.
+export function requestIsHttps(req: Request) {
+  try {
+    if (new URL(req.url).protocol === "https:") return true;
+  } catch {
+    // Fall through to forwarded-proto handling.
+  }
+  if (process.env.TRUSTED_PROXIES === "true") {
+    const forwarded = req.headers.get("x-forwarded-proto");
+    if (forwarded) return forwarded.split(",")[0].trim().toLowerCase() === "https";
+  }
+  return false;
+}
+
+export function sessionCookieOptions(req: Request, maxAge: number) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: requestIsHttps(req),
+    path: "/",
+    maxAge,
+  };
+}
 
 export function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");

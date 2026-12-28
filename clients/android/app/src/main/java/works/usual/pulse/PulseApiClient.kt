@@ -20,10 +20,26 @@ class PulseApiClient {
 
     fun normalizeBaseUrl(raw: String): String = Companion.normalizeBaseUrl(raw)
 
+    fun requireAllowedBaseUrl(raw: String): String = ServerUrlPolicy.validate(raw)
+
     suspend fun login(baseUrl: String, username: String, password: String): LoginResponse =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().put("username", username).put("password", password).toString()
             parseLogin(execute("POST", buildUrl(baseUrl, "/api/auth/login"), null, payload))
+        }
+
+    suspend fun verify(baseUrl: String, token: String) =
+        withContext(Dispatchers.IO) {
+            execute("POST", buildUrl(baseUrl, "/api/auth/verify"), token, null)
+        }
+
+    suspend fun logout(baseUrl: String, token: String?) =
+        withContext(Dispatchers.IO) {
+            try {
+                execute("POST", buildUrl(baseUrl, "/api/auth/logout"), token, null)
+            } catch (_: Exception) {
+                // Local credentials are cleared even if the server is unreachable.
+            }
         }
 
     suspend fun websites(baseUrl: String, token: String): List<Website> =
@@ -72,7 +88,9 @@ class PulseApiClient {
     private fun execute(method: String, urlString: String, token: String?, jsonBody: String?): String {
         var connection: HttpURLConnection? = null
         try {
+            ServerUrlPolicy.validate(urlString)
             connection = URL(urlString).openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
             connection.requestMethod = method
             connection.connectTimeout = 10000
             connection.readTimeout = 10000
@@ -121,7 +139,7 @@ class PulseApiClient {
     }
 
     private fun buildUrl(baseUrl: String, path: String, query: Map<String, String> = emptyMap()): String {
-        val base = Companion.normalizeBaseUrl(baseUrl)
+        val base = ServerUrlPolicy.validate(baseUrl)
         if (query.isEmpty()) return "$base$path"
         val qs = query.entries.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, Charsets.UTF_8.name())}=${URLEncoder.encode(v, Charsets.UTF_8.name())}"
@@ -188,9 +206,37 @@ class PulseApiClient {
             } else {
                 PulseUser(username = root.str("username"))
             }
-            LoginResponse(token = root.str("token"), user = user)
+            val requiresTwoFactor = root.optBoolean("requiresTwoFactor", false)
+            val twoFactorSetupRequired = root.optBoolean("twoFactorSetupRequired", false) ||
+                (userObj?.optBoolean("twoFactorSetupRequired", false) == true)
+            if (requiresTwoFactor) {
+                throw PulseApiException(
+                    401,
+                    "This account requires two-factor authentication. Complete sign-in from the web dashboard.",
+                    unauthorized = false,
+                )
+            }
+            val token = root.str("token")
+            if (token.isBlank()) {
+                throw PulseApiException(0, "The server did not return a session token.")
+            }
+            if (twoFactorSetupRequired) {
+                throw PulseApiException(
+                    403,
+                    "This account must finish two-factor setup in the web dashboard before using the app.",
+                    unauthorized = false,
+                )
+            }
+            LoginResponse(
+                token = token,
+                user = user,
+                requiresTwoFactor = false,
+                twoFactorSetupRequired = false,
+            )
+        } catch (e: PulseApiException) {
+            throw e
         } catch (e: Exception) {
-            LoginResponse()
+            throw PulseApiException(0, "Could not read the login response.")
         }
     }
 

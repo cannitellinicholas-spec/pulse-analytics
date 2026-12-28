@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { NextResponse } from "next/server";
 import { prisma } from "./db";
 import { ApiError, badRequest } from "./errors";
-import { createPartialToken, createToken, SESSION_COOKIE } from "./auth";
+import { createPartialToken, createToken, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, sessionCookieOptions } from "./auth";
 import { twoFactorStatus } from "./twofactor";
 import { assertPublicUrl } from "./netguard";
 import { decryptToken, encryptToken, publicOrigin } from "./google";
@@ -338,11 +338,7 @@ export async function finishSignInRedirect(
     scope: status.required ? "setup" : "full",
   });
   const res = NextResponse.redirect(`${origin}/websites`);
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true, sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/", maxAge: 30 * 86_400,
-  });
+  res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, SESSION_MAX_AGE_SECONDS));
   return res;
 }
 

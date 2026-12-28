@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/server/db";
-import { createToken, publicUser, requireUser, SESSION_COOKIE } from "@/server/auth";
+import { createToken, publicUser, requireUser, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, sessionCookieOptions } from "@/server/auth";
 import {
   decryptSecret, hashBackupCode, makeBackupCodes, matchTotp,
 } from "@/server/twofactor";
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     // A setup-restricted session becomes a full session once enrolment is done.
     const token = await createToken(user);
     const res = NextResponse.json({ ok: true, backupCodes, token, user: publicUser(user) });
-    res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 30 * 86400 });
+    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req, SESSION_MAX_AGE_SECONDS));
     return res;
   } catch (error) { return errorResponse(error); }
 }

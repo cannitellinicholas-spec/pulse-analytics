@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createToken, publicUser, SESSION_COOKIE, verifyPartialToken } from "@/server/auth";
+import { createToken, publicUser, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, sessionCookieOptions, verifyPartialToken } from "@/server/auth";
 import { twoFactorRequirement, verifyTwoFactorCode } from "@/server/twofactor";
 import { audit } from "@/server/wave5";
 import { ApiError, badRequest, errorResponse, readJson } from "@/server/errors";
@@ -30,7 +30,8 @@ export async function POST(req: Request) {
       user: { ...publicUser(user), twoFactorSetupRequired: false },
       twoFactorRequired: requirement.required,
     });
-    res.cookies.set(SESSION_COOKIE, session, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 30 * 86400 });
+    res.cookies.set(SESSION_COOKIE, session, sessionCookieOptions(req, SESSION_MAX_AGE_SECONDS));
+    res.headers.set("Cache-Control", "no-store");
     return res;
   } catch (error) { return errorResponse(error); }
 }

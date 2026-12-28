@@ -19,6 +19,9 @@ struct LoginView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Server URL").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             TextField("https://analytics.example.com", text: $vm.serverURL).textFieldStyle(.roundedBorder).frame(maxWidth: .infinity)
+                            if let warning = vm.transportWarning, !warning.isEmpty {
+                                Text(warning).font(.caption).foregroundStyle(.orange)
+                            }
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Username").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

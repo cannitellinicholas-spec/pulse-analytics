@@ -75,17 +75,50 @@ class PulseAppState(
         token = store.getToken()
         selectedWebsiteId = store.getSelectedWebsiteId()
         errorMessage = null
-        if (serverUrl.isNotBlank() && !token.isNullOrBlank()) {
+        val restoredToken = token
+        if (serverUrl.isNotBlank() && !restoredToken.isNullOrBlank()) {
+            try {
+                serverUrl = api.requireAllowedBaseUrl(serverUrl)
+            } catch (e: PulseApiException) {
+                store.clearAuth()
+                token = null
+                isAuthenticated = false
+                errorMessage = e.message
+                return
+            }
             isAuthenticated = true
-            refreshAll()
-            startRealtimePolling()
+            scope.launch {
+                try {
+                    api.verify(serverUrl, restoredToken)
+                    refreshAll()
+                    startRealtimePolling()
+                } catch (e: PulseApiException) {
+                    if (e.unauthorized) {
+                        signOut()
+                        errorMessage = "Session expired. Please sign in again."
+                    } else {
+                        refreshAll()
+                        startRealtimePolling()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    refreshAll()
+                    startRealtimePolling()
+                }
+            }
         } else {
             isAuthenticated = false
         }
     }
 
     fun signIn() {
-        val normalized = api.normalizeBaseUrl(serverUrl)
+        val normalized = try {
+            api.requireAllowedBaseUrl(serverUrl)
+        } catch (e: PulseApiException) {
+            errorMessage = e.message?.takeIf { it.isNotBlank() } ?: ServerUrlPolicy.INVALID_URL_MESSAGE
+            return
+        }
         if (normalized.isBlank() || username.isBlank() || password.isBlank()) {
             errorMessage = "Please enter a server URL, username and password."
             return
@@ -98,11 +131,16 @@ class PulseAppState(
             try {
                 val response = api.login(normalized, loginUsername, loginPassword)
                 val newToken = response.token
+                if (!store.setToken(newToken)) {
+                    password = ""
+                    isLoading = false
+                    errorMessage = "Could not store the session securely on this device."
+                    return@launch
+                }
                 serverUrl = normalized
                 token = newToken
                 store.setServerUrl(normalized)
                 store.setUsername(loginUsername)
-                store.setToken(newToken)
                 password = ""
                 isAuthenticated = true
                 errorMessage = null
@@ -111,17 +149,21 @@ class PulseAppState(
                 startRealtimePolling()
             } catch (e: PulseApiException) {
                 isLoading = false
+                password = ""
                 errorMessage = e.message?.takeIf { it.isNotBlank() } ?: "Sign-in failed."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 isLoading = false
+                password = ""
                 errorMessage = e.message?.takeIf { it.isNotBlank() } ?: "Sign-in failed."
             }
         }
     }
 
     fun signOut() {
+        val logoutUrl = serverUrl
+        val logoutToken = token
         stopRealtimePolling()
         store.clearAuth()
         token = null
@@ -143,6 +185,9 @@ class PulseAppState(
         recentEvents = emptyList()
         realtime = null
         password = ""
+        if (logoutUrl.isNotBlank()) {
+            scope.launch { api.logout(logoutUrl, logoutToken) }
+        }
     }
 
     fun selectWebsite(id: String) {

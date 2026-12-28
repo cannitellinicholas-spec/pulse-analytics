@@ -1,9 +1,10 @@
 import Foundation
 
 struct LoginResponse: Codable, Sendable, Equatable {
-    var token: String
-    var user: PulseUser
+    var token: String?
+    var user: PulseUser?
     var twoFactorSetupRequired: Bool?
+    var requiresTwoFactor: Bool?
 }
 
 struct PulseUser: Codable, Sendable, Equatable, Identifiable {
