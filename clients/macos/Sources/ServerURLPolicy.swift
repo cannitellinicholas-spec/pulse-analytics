@@ -58,8 +58,8 @@ enum ServerURLPolicy {
         if cleaned == "localhost" || cleaned.hasSuffix(".localhost") { return true }
         if cleaned == "ip6-localhost" || cleaned == "ip6-loopback" { return true }
         if cleaned.hasSuffix(".local") { return true }
-        if !cleaned.contains(".") && !cleaned.contains(":") { return true }
-        if let ipv4 = parseIPv4(cleaned) { return isPrivateIPv4(ipv4) }
+        if let ipv4 = parseIPv4Alias(cleaned) { return isPrivateIPv4(ipv4) }
+        if !cleaned.contains(".") && !cleaned.contains(":") && cleaned.contains(where: { !$0.isNumber }) { return true }
         if cleaned.contains(":") { return isPrivateIPv6(cleaned) }
         return false
     }
@@ -77,14 +77,48 @@ enum ServerURLPolicy {
     }
 
     private static func parseIPv4(_ host: String) -> [UInt8]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        var bytes: [UInt8] = []
-        for part in parts {
-            guard let value = UInt8(part) else { return nil }
-            bytes.append(value)
+        parseIPv4Alias(host)
+    }
+
+    // inet_aton-style aliases: 134744072, 0x08080808, 8.8.2056, 127.1
+    private static func parseIPv4Alias(_ host: String) -> [UInt8]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard (1...4).contains(parts.count) else { return nil }
+        let numbers = parts.compactMap(parseIPv4Part)
+        guard numbers.count == parts.count else { return nil }
+        let value: UInt64
+        switch numbers.count {
+        case 1:
+            value = numbers[0]
+        case 2:
+            guard numbers[0] <= 0xff, numbers[1] <= 0xffffff else { return nil }
+            value = (numbers[0] << 24) | numbers[1]
+        case 3:
+            guard numbers[0] <= 0xff, numbers[1] <= 0xff, numbers[2] <= 0xffff else { return nil }
+            value = (numbers[0] << 24) | (numbers[1] << 16) | numbers[2]
+        case 4:
+            guard numbers.allSatisfy({ $0 <= 0xff }) else { return nil }
+            value = (numbers[0] << 24) | (numbers[1] << 16) | (numbers[2] << 8) | numbers[3]
+        default:
+            return nil
         }
-        return bytes
+        guard value <= 0xffff_ffff else { return nil }
+        return [
+            UInt8((value >> 24) & 0xff),
+            UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff),
+            UInt8(value & 0xff),
+        ]
+    }
+
+    private static func parseIPv4Part(_ part: String) -> UInt64? {
+        guard !part.isEmpty else { return nil }
+        if part.hasPrefix("0x") { return UInt64(part.dropFirst(2), radix: 16) }
+        if part.count > 1 && part.hasPrefix("0") && part.allSatisfy({ ("0"..."7").contains($0) }) {
+            return UInt64(part, radix: 8)
+        }
+        if part.allSatisfy(\.isNumber) { return UInt64(part, radix: 10) }
+        return nil
     }
 
     private static func isPrivateIPv4(_ bytes: [UInt8]) -> Bool {

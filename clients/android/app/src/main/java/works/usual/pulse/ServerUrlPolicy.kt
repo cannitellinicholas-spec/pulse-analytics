@@ -35,7 +35,7 @@ object ServerUrlPolicy {
         }
         val uri = parse(normalized)
         val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.trim().orEmpty()
+        val host = hostOf(uri)
         if (host.isEmpty() || (scheme != "http" && scheme != "https")) {
             throw PulseApiException(0, INVALID_URL_MESSAGE)
         }
@@ -88,7 +88,8 @@ object ServerUrlPolicy {
         if (cleaned == "localhost" || cleaned.endsWith(".localhost")) return true
         if (cleaned == "ip6-localhost" || cleaned == "ip6-loopback") return true
         if (cleaned.endsWith(".local")) return true
-        if (!cleaned.contains('.') && !cleaned.contains(':')) return true
+        parseIpv4Alias(cleaned)?.let { return isLocalOrPrivateAddress(InetAddress.getByAddress(it)) }
+        if (!cleaned.contains('.') && !cleaned.contains(':') && cleaned.any { !it.isDigit() }) return true
         parseIpLiteral(cleaned)?.let { return isLocalOrPrivateAddress(it) }
         return false
     }
@@ -98,8 +99,8 @@ object ServerUrlPolicy {
         return try {
             val uri = parse(normalized)
             uri.scheme.equals("http", ignoreCase = true) &&
-                !uri.host.isNullOrBlank() &&
-                !isLocalOrPrivateHost(uri.host)
+                hostOf(uri).isNotBlank() &&
+                !isLocalOrPrivateHost(hostOf(uri))
         } catch (_: Exception) {
             false
         }
@@ -111,9 +112,21 @@ object ServerUrlPolicy {
         throw PulseApiException(0, INVALID_URL_MESSAGE)
     }
 
+    private fun hostOf(uri: URI): String {
+        uri.host?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val authority = uri.authority?.trim().orEmpty()
+        if (authority.isEmpty()) return ""
+        val hostPort = authority.substringAfter('@')
+        return if (hostPort.startsWith("[")) {
+            hostPort.substringAfter('[').substringBefore(']')
+        } else {
+            hostPort.substringBefore(':')
+        }.trim()
+    }
+
     private fun sameOrigin(base: URI, target: URI): Boolean {
-        val baseHost = base.host?.lowercase().orEmpty()
-        val targetHost = target.host?.lowercase().orEmpty()
+        val baseHost = hostOf(base).lowercase()
+        val targetHost = hostOf(target).lowercase()
         if (baseHost.isEmpty() || targetHost.isEmpty()) return false
         if (baseHost != targetHost) return false
         if ((base.scheme ?: "").lowercase() != (target.scheme ?: "").lowercase()) return false
@@ -127,11 +140,56 @@ object ServerUrlPolicy {
 
     private fun parseIpLiteral(host: String): InetAddress? {
         val candidate = host.substringBefore('%')
-        val looksLikeIp = candidate.all { it.isDigit() || it == '.' } || candidate.contains(':')
+        val looksLikeIp = candidate.contains('.') || candidate.contains(':')
         if (!looksLikeIp) return null
         return try {
             InetAddress.getByName(candidate)
         } catch (_: UnknownHostException) {
+            null
+        }
+    }
+
+    // Browsers and some stacks accept integer/hex/octal IPv4 aliases such as
+    // 134744072 == 8.8.8.8. Classify those as addresses, not LAN hostnames.
+    private fun parseIpv4Alias(host: String): ByteArray? {
+        val parts = host.split('.')
+        if (parts.isEmpty() || parts.size > 4) return null
+        val numbers = parts.map { parseIpv4Part(it) ?: return null }
+        val value = when (numbers.size) {
+            1 -> numbers[0]
+            2 -> {
+                if (numbers[0] > 0xff || numbers[1] > 0xffffff) return null
+                (numbers[0] shl 24) or numbers[1]
+            }
+            3 -> {
+                if (numbers[0] > 0xff || numbers[1] > 0xff || numbers[2] > 0xffff) return null
+                (numbers[0] shl 24) or (numbers[1] shl 16) or numbers[2]
+            }
+            4 -> {
+                if (numbers.any { it > 0xff }) return null
+                (numbers[0] shl 24) or (numbers[1] shl 16) or (numbers[2] shl 8) or numbers[3]
+            }
+            else -> return null
+        }
+        if (value !in 0..0xffffffffL) return null
+        return byteArrayOf(
+            ((value shr 24) and 0xff).toByte(),
+            ((value shr 16) and 0xff).toByte(),
+            ((value shr 8) and 0xff).toByte(),
+            (value and 0xff).toByte(),
+        )
+    }
+
+    private fun parseIpv4Part(part: String): Long? {
+        if (part.isEmpty()) return null
+        return try {
+            when {
+                part.startsWith("0x") -> part.substring(2).toLong(16)
+                part.length > 1 && part.startsWith("0") && part.all { it in '0'..'7' } -> part.toLong(8)
+                part.all { it.isDigit() } -> part.toLong(10)
+                else -> null
+            }
+        } catch (_: NumberFormatException) {
             null
         }
     }

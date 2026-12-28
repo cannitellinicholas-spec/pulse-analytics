@@ -59,6 +59,24 @@ class ServerUrlPolicyTest {
     }
 
     @Test
+    fun publicIpv4AliasesAreRejected() {
+        for (alias in listOf("http://134744072", "http://0x08080808", "http://8.8.2056")) {
+            try {
+                ServerUrlPolicy.evaluate(alias)
+                throw AssertionError("expected $alias to be rejected")
+            } catch (e: PulseApiException) {
+                assertEquals(ServerUrlPolicy.PUBLIC_HTTP_MESSAGE, e.message)
+            }
+        }
+    }
+
+    @Test
+    fun privateIpv4AliasesAreAllowed() {
+        assertTrue(ServerUrlPolicy.evaluate("http://2130706433").cleartextLocal) // 127.0.0.1
+        assertTrue(ServerUrlPolicy.evaluate("http://127.1").cleartextLocal)
+    }
+
+    @Test
     fun navigationIsLockedToConfiguredOrigin() {
         assertTrue(
             ServerUrlPolicy.isAllowedNavigation(
